@@ -26,3 +26,6 @@ ac_vault*
 
 # Docs
 docs/
+
+# Environments
+venv/
