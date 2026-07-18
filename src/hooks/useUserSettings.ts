@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { setApiUrl } from "../App";
 import { Command } from "@tauri-apps/plugin-shell";
-import { Stronghold } from "@tauri-apps/plugin-stronghold";
 
 export type Quality = "best" | "2160p" | "1440p" | "1080p" | "720p" | "480p";
 
