@@ -45,48 +45,66 @@ def quality_to_format(quality: str) -> str:
 
 def probe_formats(url: str) -> list:
     """Available video heights for a URL, descending & unique, via yt-dlp."""
-    ydl_opts = {
-        'quiet': True, 'no_warnings': True, 'skip_download': True,
-        'logger': _SilentLogger(),
-    }
-    sink = io.StringIO()
-    with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-    formats = (info or {}).get("formats", []) if isinstance(info, dict) else []
+    import json
+    cmd = [
+        "yt-dlp",
+        "--dump-json",
+        "--no-warnings",
+        "--extractor-args", "youtube:player_client=android,web",
+        url
+    ]
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if res.returncode != 0:
+        return []
+    try:
+        info = json.loads(res.stdout)
+    except Exception:
+        return []
+    formats = info.get("formats", [])
     heights = {f.get("height") for f in formats if isinstance(f, dict) and f.get("height")}
-    return sorted(heights, reverse=True)
+    return sorted(list(heights), reverse=True)
 
 
 def download_youtube_video(url: str, output_path: str, quality: str = "best", is_cancelled: callable = None) -> Path:
     format_str = quality_to_format(quality)
 
-    ydl_opts = {
-        'format': format_str,
-        'outtmpl': output_path,
-        'merge_output_format': 'mp4',
-        'quiet': True,
-        'no_warnings': True,
-        'noprogress': True,
-        'updatetime': False,
-        'logger': _SilentLogger(),
-    }
+    cmd = [
+        "yt-dlp",
+        "-f", format_str,
+        "-o", output_path,
+        "--merge-output-format", "mp4",
+        "--quiet",
+        "--no-warnings",
+        "--extractor-args", "youtube:player_client=android,web",
+        url
+    ]
     
     if is_cancelled:
-        def hook(d):
-            if is_cancelled():
-                raise DownloadCancelledError("Download cancelled by user")
-        ydl_opts['progress_hooks'] = [hook]
-
-    # yt-dlp snapshots sys.stdout/stderr at construction and writes to them
-    # directly for some messages (e.g. deprecation notices), bypassing the
-    # logger. On a broken Windows child-process stream that flush raises
-    # OSError [Errno 22], so we redirect both streams to an in-memory sink for
-    # the whole call.
-    sink = io.StringIO()
-    with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([url])
+        import time, threading
+        process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        
+        def check_cancel():
+            while process.poll() is None:
+                if is_cancelled():
+                    process.kill()
+                    break
+                time.sleep(1)
+                
+        t = threading.Thread(target=check_cancel, daemon=True)
+        t.start()
+        
+        stdout, stderr = process.communicate()
+        
+        if is_cancelled():
+            raise DownloadCancelledError("Download cancelled by user")
+        if process.returncode != 0:
+            err = stderr.decode("utf-8", "ignore")
+            raise Exception(f"yt-dlp error: {err}")
+    else:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if res.returncode != 0:
+            err = res.stderr.decode("utf-8", "ignore")
+            raise Exception(f"yt-dlp error: {err}")
 
     return Path(output_path)
 
